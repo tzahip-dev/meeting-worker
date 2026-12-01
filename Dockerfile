@@ -1,11 +1,11 @@
-# Meeting Capture Worker — RunPod Serverless
+# Meeting Capture Worker — RunPod Serverless (Drive-native)
 #
 # GPU stack is intentionally coherent:
-#   base image : CUDA 12.8.1 + cuDNN 9.8 + torch 2.8.0 + Python 3.12 (pre-baked)
-#   ctranslate2: >=4.6.3  (first release with official CUDA 12.8 support;
-#                           >=4.5.0 requires cuDNN 9, which is what the base ships)
-#   pyannote    : 4.0.7   (community-1 pipeline needs pyannote.audio >= 4.0.0 + PLDA)
-#   torchcodec  : 0.7.0   (the release built against torch 2.8 — ABI matched)
+# base image : CUDA 12.8.1 + cuDNN 9.8 + torch 2.8.0 + Python 3.12 (pre-baked)
+# ctranslate2: >=4.6.3 (first release with official CUDA 12.8 support;
+# >=4.5.0 requires cuDNN 9, which is what the base ships)
+# pyannote : 4.0.7 (community-1 pipeline needs pyannote.audio >= 4.0.0 + PLDA)
+# torchcodec : 0.7.0 (the release built against torch 2.8 — ABI matched)
 #
 # Do NOT relax the torch pins: an unconstrained `pip install` upgrades torch to a
 # newer CUDA build and re-breaks ctranslate2 with a silent segfault at ASR load.
@@ -42,12 +42,17 @@ RUN python -m pip install --no-cache-dir --timeout 900 \
 RUN python -m pip install --no-cache-dir --timeout 900 \
         --ignore-installed cryptography runpod
 
+# 4b) Google Drive client (Drive-native I/O). Constrained so torch is never touched.
+RUN python -m pip install --no-cache-dir --timeout 900 \
+        google-api-python-client google-auth -c /tmp/constraints.txt
+
 # 5) build-time gate — fail the build, not the job
 RUN python - <<'PY'
 import inspect
 import torch, torchvision, torchaudio, torchcodec
 import ctranslate2, faster_whisper, speechbrain
 import runpod
+import googleapiclient, google.auth
 import pyannote.audio as pa
 from pyannote.audio.pipelines import SpeakerDiarization as SD
 
@@ -66,6 +71,8 @@ print("BUILD-OK torch=%s cuda=%s tvm=%s ta=%s tc=%s pyannote=%s ct2=%s runpod=%s
 PY
 
 COPY vast_worker.py /vast_worker.py
+COPY drive_io.py /drive_io.py
+COPY fire_claude.py /fire_claude.py
 COPY runpod_handler.py /runpod_handler.py
 COPY start.sh /start.sh
 RUN chmod +x /start.sh
