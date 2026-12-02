@@ -45,6 +45,32 @@ from vast_worker import (  # noqa: E402
     write_outputs, write_failure_output,
 )
 
+def _patch_faster_whisper_decode():
+    """faster-whisper's decode_audio() calls av.open(metadata_errors=...), which the
+    PyAV in this image rejects. Our input is already a 16 kHz mono WAV, so read it
+    with soundfile and bypass PyAV entirely."""
+    import numpy as np
+    import soundfile as sf
+    import faster_whisper.audio as fw_audio
+    import faster_whisper.transcribe as fw_transcribe
+
+    def decode_audio(input_file, sampling_rate=16000, split_stereo=False):
+        data, sr = sf.read(str(input_file), dtype="float32", always_2d=False)
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        if sr != sampling_rate:
+            raise RuntimeError(f"expected {sampling_rate} Hz WAV, got {sr}")
+        return np.ascontiguousarray(data)
+
+    fw_audio.decode_audio = decode_audio
+    fw_transcribe.decode_audio = decode_audio
+
+
+try:
+    _patch_faster_whisper_decode()
+except ImportError as _e:  # e.g. local tests without GPU stack
+    print(f"[warn] decode_audio patch skipped: {_e}", flush=True)
+
 MIN_DURATION_S = 60  # same threshold the old orchestrator used (ffprobe duration > 60s)
 REQUIRED_ENV = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"]
 
